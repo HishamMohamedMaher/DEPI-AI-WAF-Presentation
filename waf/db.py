@@ -141,6 +141,20 @@ def close_db() -> None:
     logger.info("Database connections closed cleanly.")
 
 
+
+def _to_timestamp_float(val: Any) -> float:
+    if isinstance(val, (int, float)):
+        return float(val)
+    if isinstance(val, datetime.datetime):
+        return val.timestamp()
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        try:
+            return datetime.datetime.fromisoformat(str(val)).timestamp()
+        except Exception:
+            return datetime.datetime.now(datetime.timezone.utc).timestamp()
+
 def insert_batch(events: List[WAFEvent]) -> None:
     """Insert a batch of WAFEvent objects into waf_events in a single transaction."""
     global _write_conn
@@ -158,7 +172,7 @@ def insert_batch(events: List[WAFEvent]) -> None:
     data = [
         (
             e.request_id,
-            str(e.timestamp),
+            _to_timestamp_float(e.timestamp),
             e.client_ip,
             e.method,
             e.path,
@@ -203,8 +217,8 @@ def insert_alert(alert: Alert) -> None:
         query,
         (
             alert.id,
-            str(alert.created_at),
-            str(alert.last_seen),
+            _to_timestamp_float(alert.created_at),
+            _to_timestamp_float(alert.last_seen),
             alert.severity,
             alert.attack_type.value if hasattr(alert.attack_type, 'value') else str(alert.attack_type),
             alert.client_ip,

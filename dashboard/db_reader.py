@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 # Path to the shared SQLite database file
-DB_PATH = Path("data/waf.db")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DB_PATH = PROJECT_ROOT / "data" / "waf.db"
 
 
 def _get_conn() -> sqlite3.Connection:

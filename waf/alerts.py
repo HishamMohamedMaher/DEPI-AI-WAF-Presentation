@@ -128,6 +128,11 @@ def process(event: WAFEvent) -> Optional[Alert]:
         existing_alert.count += 1
         existing_alert.last_seen = now
         existing_alert.confidence = max(existing_alert.confidence, event.confidence)
+        try:
+            from waf import db
+            db.insert_alert(existing_alert)
+        except Exception as exc:
+            logger.warning("Failed to update alert in database: %s", exc)
         return existing_alert
 
     # Create a new Alert instance
@@ -149,5 +154,11 @@ def process(event: WAFEvent) -> Optional[Alert]:
     # Save to memory cache
     cache_key = f"{ip}:{attack_type_str}"
     _recent_alerts[cache_key] = new_alert
+
+    try:
+        from waf import db
+        db.insert_alert(new_alert)
+    except Exception as exc:
+        logger.warning("Failed to persist alert in database: %s", exc)
 
     return new_alert

@@ -4,45 +4,14 @@ import asyncio
 from typing import AsyncGenerator, Dict, Any
 from dataclasses import dataclass, field
 import httpx
+from httpx import ASGITransport
 import pytest
 
-# Fallback definitions and safe imports to keep static analysis clean
-@dataclass
-class WAFConfig:
-    """Fallback mock WAFConfig dataclass for tests."""
-    backend_url: str = "http://127.0.0.1:3000"
-    max_body_size: int = 1048576
-    paranoia_level: int = 1
-    rate_limit_enabled: bool = True
-    ai_detection_enabled: bool = True
-    signature_detection_enabled: bool = True
-    fail_open: bool = True
-
-@dataclass
-class RequestContext:
-    """Fallback mock RequestContext dataclass for tests."""
-    method: str = "GET"
-    path: str = "/"
-    query_params: Dict[str, str] = field(default_factory=dict)
-    headers: Dict[str, str] = field(default_factory=dict)
-    client_ip: str = "127.0.0.1"
-    body: bytes = b""
-    raw_body: str = ""
-    normalized_query: Dict[str, str] = field(default_factory=dict)
-    normalized_body: str = ""
-
-app = None
-
-# Attempt to load actual project modules if available
-try:
-    from src.config import WAFConfig as _WAFConfig  # type: ignore
-    from src.models import RequestContext as _RequestContext  # type: ignore
-    from src.main import app as _app  # type: ignore
-    WAFConfig = _WAFConfig
-    RequestContext = _RequestContext
-    app = _app
-except ImportError:
-    pass
+from waf.main import app
+from waf.models import RequestContext
+from waf.config_manager import WAFConfig
+from waf.proxy import init_client, close_client
+from waf.signatures import load_rules
 
 pytest_plugins = ["pytest_asyncio"]
 
@@ -60,12 +29,11 @@ def sample_config() -> WAFConfig:
     """Fixture providing a WAFConfig instance with test defaults."""
     return WAFConfig(
         backend_url="http://127.0.0.1:3000",
-        max_body_size=1048576,
+        body_max_size=1048576,
         paranoia_level=1,
-        rate_limit_enabled=True,
-        ai_detection_enabled=True,
-        signature_detection_enabled=True,
-        fail_open=True,
+        enable_rate_limit=True,
+        enable_ai=True,
+        enable_signatures=True,
     )
 
 
@@ -75,13 +43,14 @@ def sample_request_context() -> RequestContext:
     return RequestContext(
         method="GET",
         path="/rest/products/search",
-        query_params={"q": "apple"},
+        query_string="q=apple",
         headers={"host": "localhost", "user-agent": "test-client"},
         client_ip="192.168.1.100",
-        body=b"",
-        raw_body="",
-        normalized_query={"q": "apple"},
-        normalized_body="",
+        body_raw=b"",
+        body_fields={},
+        path_normalized="/rest/products/search",
+        query_normalized="q=apple",
+        body_fields_normalized={},
     )
 
 
@@ -91,23 +60,27 @@ def malicious_context() -> RequestContext:
     return RequestContext(
         method="GET",
         path="/rest/products/search",
-        query_params={"q": "' OR 1=1--"},
+        query_string="q=' OR 1=1--",
         headers={"host": "localhost", "user-agent": "sqlmap/1.5"},
         client_ip="192.168.1.200",
-        body=b"",
-        raw_body="",
-        normalized_query={"q": "' or 1=1--"},
-        normalized_body="",
+        body_raw=b"",
+        body_fields={},
+        path_normalized="/rest/products/search",
+        query_normalized="q=' or 1=1--",
+        body_fields_normalized={},
     )
 
 
 @pytest.fixture
 async def app_client(sample_config) -> AsyncGenerator[httpx.AsyncClient, None]:
     """Asynchronous HTTP test client fixture wrapping the FastAPI application."""
-    if app is not None:
-        async with httpx.AsyncClient(app=app, base_url="http://testserver") as client:
-            yield client
-    else:
-        # Fallback dummy transport client
-        async with httpx.AsyncClient(base_url="http://testserver") as client:
-            yield client
+    await init_client()
+    try:
+        load_rules()
+    except Exception:
+        pass
+
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        yield client
+
+    await close_client()

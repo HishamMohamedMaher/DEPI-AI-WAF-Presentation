@@ -3,42 +3,86 @@
 import asyncio
 import sqlite3
 import time
+from unittest.mock import AsyncMock, patch
 import pytest
 import httpx
 
 from waf.db import init_db, close_db
 from waf.event_queue import init_queue, put, start_background_writer, stop_background_writer
 from waf.models import WAFEvent, Action, Layer, AttackType
+from waf.signatures import load_rules
+
+
+@pytest.fixture(autouse=True)
+def setup_test_rules():
+    load_rules()
 
 
 @pytest.mark.asyncio
 async def test_benign_request_end_to_end(app_client: httpx.AsyncClient):
     """Verify that legitimate end-user requests traverse the WAF and reach the backend cleanly."""
-    pass
+    with patch("waf.proxy._client.request", new_callable=AsyncMock) as mock_req:
+        mock_req.return_value.status_code = 200
+        mock_req.return_value.headers = httpx.Headers({"server": "JuiceShop"})
+        mock_req.return_value.content = b'{"products": ["apple"]}'
+
+        response = await app_client.get("/rest/products/search?q=apple")
+
+        assert response.status_code == 200
+        assert b"apple" in response.content
+        mock_req.assert_called_once()
 
 
 @pytest.mark.asyncio
 async def test_sqli_blocked_end_to_end(app_client: httpx.AsyncClient):
     """Verify that SQL injection payloads are intercepted and return 403 Forbidden before backend."""
-    pass
+    response = await app_client.get("/rest/products/search?q=' OR 1=1--")
+
+    assert response.status_code == 403
+    assert response.headers.get("X-WAF-Action") == "block"
+    assert response.headers.get("X-WAF-Attack-Type") == "sqli"
+    assert "blocked" in response.text.lower()
 
 
 @pytest.mark.asyncio
 async def test_obfuscated_sqli_blocked(app_client: httpx.AsyncClient):
     """Verify that double-encoded or obfuscated SQLi attacks are normalized and intercepted."""
-    pass
+    response = await app_client.get("/rest/products/search?q=%2527/**/OR/**/1=1")
+
+    assert response.status_code == 403
+    assert response.headers.get("X-WAF-Action") == "block"
+    assert response.headers.get("X-WAF-Attack-Type") == "sqli"
 
 
 @pytest.mark.asyncio
 async def test_xss_blocked(app_client: httpx.AsyncClient):
     """Verify that reflected/stored XSS payloads return 403 Forbidden end-to-end."""
-    pass
+    response = await app_client.post("/api/Feedback", json={"comment": "<script>alert(1)</script>"})
+
+    assert response.status_code == 403
+    assert response.headers.get("X-WAF-Action") == "block"
+    assert response.headers.get("X-WAF-Attack-Type") == "xss"
 
 
 @pytest.mark.asyncio
 async def test_baseline_traffic_passes(app_client: httpx.AsyncClient):
     """Verify that all recorded benign baseline traffic samples pass without false positive blocks."""
-    pass
+    benign_samples = [
+        "/rest/products/search?q=organic%20apple%20juice",
+        "/api/Quantitys/",
+        "/rest/basket/1",
+        "/assets/public/favicon_js.ico",
+    ]
+
+    with patch("waf.proxy._client.request", new_callable=AsyncMock) as mock_req:
+        mock_req.return_value.status_code = 200
+        mock_req.return_value.headers = httpx.Headers({})
+        mock_req.content = b'{"status": "ok"}'
+        mock_req.return_value.content = b'{"status": "ok"}'
+
+        for path in benign_samples:
+            response = await app_client.get(path)
+            assert response.status_code == 200, f"Expected 200 for benign path {path}, got {response.status_code}"
 
 
 @pytest.mark.asyncio

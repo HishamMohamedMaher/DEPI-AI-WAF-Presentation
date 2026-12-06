@@ -7,8 +7,12 @@ and saving split partitions for reproducible model training and evaluation.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import logging
 from pathlib import Path
+import shutil
+import tempfile
 from typing import Tuple, Union
 
 import pandas as pd
@@ -42,7 +46,6 @@ def load_cleaned_data(path: Union[str, Path]) -> pd.DataFrame:
     return df
 
 
-
 def split_data(df: pd.DataFrame, test_size: float = 0.15,
                val_size: float = 0.15, random_state: int = 42,
                stratify_col: str = 'label') -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
@@ -51,7 +54,6 @@ def split_data(df: pd.DataFrame, test_size: float = 0.15,
     Fractions refer to the FULL dataset. Conflicting labels within a request
     group are rejected, never arbitrarily resolved.
     """
-    from sklearn.model_selection import train_test_split
     group_col = 'request_group_sha256'
     if not {group_col, stratify_col}.issubset(df):
         raise ValueError('Missing group hash or stratification column')
@@ -84,7 +86,6 @@ def split_data(df: pd.DataFrame, test_size: float = 0.15,
     return tuple(parts)
 
 
-
 def save_splits(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame,
                 output_dir: Union[str, Path]) -> None:
     """Safely save disjoint CSV partitions and a source-agnostic SHA256 manifest.
@@ -92,10 +93,6 @@ def save_splits(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame,
     A pre-existing output directory is NEVER overwritten; held-out test remains
     a separate file. The manifest explicitly labels these partitions raw-only.
     """
-    import hashlib
-    import json
-    import tempfile
-    from pathlib import Path
     for name, df in [('train', train), ('val', val), ('test', test)]:
         if not {'payload', 'label', 'request_group_sha256'}.issubset(df):
             raise ValueError(f'{name}: missing required columns')
@@ -109,22 +106,24 @@ def save_splits(train: pd.DataFrame, val: pd.DataFrame, test: pd.DataFrame,
     if dest.exists() or dest.is_symlink():
         raise FileExistsError(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=dest.parent, prefix='.week1split_') as tmp:
-        staged = Path(tmp)
+    staged = Path(tempfile.mkdtemp(dir=dest.parent, prefix='.week1split_'))
+    try:
         manifest = {'normalization_applied': False, 'training_ready': False,
                     'split_strategy': 'stratified_sha256_request_group',
                     'subsets': {}}
-        for name, part in [('train',train),('val',val),('test',test)]:
+        for name, part in [('train', train), ('val', val), ('test', test)]:
             file = staged / f'srbh_{name}_raw.csv'
             part.to_csv(file, index=False)
             digest = hashlib.sha256(file.read_bytes()).hexdigest()
             manifest['subsets'][name] = {'rows': int(len(part)), 'sha256': digest,
-                'classes': {str(k): int(v) for k,v in part.label.value_counts().sort_index().items()}}
-        (staged / 'split_manifest.json').write_text(json.dumps(manifest, indent=2),encoding='utf-8')
+                'classes': {str(k): int(v) for k, v in part.label.value_counts().sort_index().items()}}
+        (staged / 'split_manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
         if dest.exists():
             raise FileExistsError(dest)
         staged.rename(dest)
-
+    finally:
+        if staged.exists():
+            shutil.rmtree(staged, ignore_errors=True)
 
 
 def main() -> None:

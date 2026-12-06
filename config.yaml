@@ -14,8 +14,8 @@ enable_abuseipdb: false
 
 # AI Detection Engine Configuration
 ai:
-  model_path: "models/classifier.onnx"
-  vectorizer_path: "models/tfidf.pkl"
+  model_path: "trained_models/model_lr.pkl"
+  vectorizer_path: "trained_models/vectorizer.pkl"
   # Probability threshold to classify a payload as malicious
   threshold_block: 0.85
   # Lower threshold boundary for flagging suspicious requests for monitoring/triage
@@ -88,15 +88,14 @@ static_extensions:
 
 # Whitelisted IP Addresses (bypass inspection completely)
 whitelist_ips:
-  - "127.0.0.1"
-  - "::1"
+  - "192.168.100.1"
 
 # Demonstration and Debugging Settings
 demo_mode: false
 demo_trusted_ip: "10.0.0.1"
 
 # Upstream Backend Target
-backend_url: "http://127.0.0.1:8080"
+backend_url: "http://127.0.0.1:3000"
 
 # Maximum allowable request body size in bytes (e.g., 10MB)
 body_max_size: 10485760

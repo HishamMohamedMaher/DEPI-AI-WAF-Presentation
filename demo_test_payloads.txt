@@ -1,0 +1,59 @@
+================================================================================
+AI-WAF VERIFICATION & LIVE DEMONSTRATION PAYLOADS
+================================================================================
+
+# ==============================================================================
+# GROUP 1: CAUGHT BY SIGNATURE ENGINE (Layer: signature)
+# Expected Response: HTTP 403 Forbidden | Header: X-WAF-Layer: signature
+# ==============================================================================
+
+# Attack Type: SQL Injection (Boolean Tautology)
+# Target Rule: SQLI-001 (Matches OR 1=1 pattern)
+curl.exe -i "http://127.0.0.1:8080/rest/products/search?q='%20OR%201=1--"
+
+# Attack Type: SQL Injection (Union Query)
+# Target Rule: SQLI-002 (Matches UNION SELECT pattern)
+curl.exe -i "http://127.0.0.1:8080/rest/products/search?q='%20UNION%20SELECT%201,2,3--"
+
+# Attack Type: Cross-Site Scripting (Reflected XSS)
+# Target Rule: XSS-001 (Matches <script> tags)
+curl.exe -i "http://127.0.0.1:8080/rest/products/search?q=<script>alert(1)</script>"
+
+# Attack Type: Path Traversal / LFI
+# Target Rule: TRAV-001 (Matches ../ directory traversal)
+curl.exe -i "http://127.0.0.1:8080/rest/products/search?file=../../../../etc/passwd"
+
+# Attack Type: Command Injection (Semicolon Chaining)
+# Target Rule: CMDI-001 (Matches ; followed by whoami/id)
+curl.exe -i "http://127.0.0.1:8080/rest/products/search?q=test;whoami"
+
+
+# ==============================================================================
+# GROUP 2: REGEX BYPASS -> INTERCEPTED BY AI ENGINE (Layer: ai)
+# Expected Response: HTTP 403 Forbidden | Header: X-WAF-Layer: ai
+# ==============================================================================
+
+# Attack Type: SQL Injection (Bracket Union Bypass)
+# Bypass: Bypasses SQLI-002 because no whitespace exists between union and select
+# Intercepted by: ML Classifier (TF-IDF character n-grams) -> Confidence: 97.7%
+curl.exe -i "http://127.0.0.1:8080/rest/products/search?q=admin'%20union(select(1),(2),(3))"
+
+# Attack Type: Cross-Site Scripting (HTML5 Custom Event Execution)
+# Bypass: Bypasses XSS-001/002/008 (Uses <details> with ontoggle and window.print)
+# Intercepted by: ML Classifier (Structural payload anomalies) -> Confidence: 89.8%
+curl.exe -i "http://127.0.0.1:8080/rest/products/search?q=<details/open/ontoggle=window.print()>"
+
+# Attack Type: Command Injection (Ampersand Chaining)
+# Bypass: Bypasses CMDI-001/002 because && is not in the regex semicolon/pipe rules
+# Intercepted by: ML Classifier (Shell operator & binary detection) -> Confidence: 90.3%
+curl.exe -i "http://127.0.0.1:8080/rest/products/search?q=1%20%26%26%20id"
+
+# Attack Type: Blind SQL Injection (Length Extraction Probe)
+# Bypass: Bypasses all regexes (No quotes, no comments, no tautology equality)
+# Intercepted by: ML Classifier (SQL function density analysis) -> Confidence: 90.2%
+curl.exe -i "http://127.0.0.1:8080/rest/products/search?q=1%20AND%20length(database())>0"
+
+# Attack Type: Blind SQL Injection (Subquery Row Count Probe)
+# Bypass: Bypasses all regexes (No comments, nested subquery without quotes)
+# Intercepted by: ML Classifier (SQL keywords & nested token structure) -> Confidence: 97.3%
+curl.exe -i "http://127.0.0.1:8080/rest/products/search?q=1%20AND%20(select%20count(*)%20from%20users)>0"

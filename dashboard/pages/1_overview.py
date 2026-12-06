@@ -2,7 +2,13 @@
 
 Displays traffic KPIs, timeline distribution, attack categories, and top blocked IPs.
 """
-from datetime import timedelta
+from datetime import datetime, timedelta
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 import streamlit as st
 import plotly.express as px
 import pandas as pd
@@ -21,6 +27,7 @@ def render_overview():
     total = counts.get("total", 0)
     blocked = counts.get("blocked", 0)
     allowed = counts.get("allowed", 0)
+    monitor = counts.get("monitor", 0)
     block_rate = (blocked / total * 100) if total > 0 else 0.0
 
     col1.metric("Total Requests", f"{total:,}")
@@ -37,15 +44,21 @@ def render_overview():
         timeline_data = db_reader.get_events_timeline(since=0, bucket_seconds=60)
         if timeline_data:
             df_timeline = pd.DataFrame(timeline_data)
+            if "bucket" in df_timeline.columns:
+                df_timeline["time"] = pd.to_datetime(df_timeline["bucket"], unit="s", errors="coerce")
+            else:
+                df_timeline["time"] = df_timeline.index
+
             fig_time = px.line(
                 df_timeline,
-                x="timestamp_bucket",
+                x="time",
                 y="count",
                 color="action",
                 title="Requests over Time",
                 color_discrete_map={"allow": "#28a745", "block": "#dc3545", "monitor": "#ffc107"},
+                markers=True,
             )
-            st.plotly_chart(fig_time, use_container_width=True)
+            st.plotly_chart(fig_time, width='stretch')
         else:
             st.info("No traffic recorded yet.")
 
@@ -60,8 +73,9 @@ def render_overview():
                 values="count",
                 title="Attacks by Category",
                 hole=0.4,
+                color_discrete_sequence=px.colors.qualitative.Set2,
             )
-            st.plotly_chart(fig_pie, use_container_width=True)
+            st.plotly_chart(fig_pie, width='stretch')
         else:
             st.info("No attack events detected yet.")
 
@@ -71,7 +85,10 @@ def render_overview():
     st.subheader("Top Malicious IPs")
     top_ips = db_reader.get_top_ips(since=0, limit=10)
     if top_ips:
-        st.dataframe(pd.DataFrame(top_ips), use_container_width=True)
+        df_top = pd.DataFrame(top_ips)
+        if "last_seen" in df_top.columns:
+            df_top["last_seen"] = pd.to_datetime(df_top["last_seen"], unit="s", errors="coerce").dt.strftime("%Y-%m-%d %H:%M:%S")
+        st.dataframe(df_top, width='stretch', hide_index=True)
     else:
         st.info("No blocked IPs recorded.")
 

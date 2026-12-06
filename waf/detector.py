@@ -14,6 +14,7 @@ import waf.ai_engine as ai_engine
 import waf.normalizer as normalizer
 import waf.rate_limiter as rate_limiter
 import waf.signatures as signatures
+from waf.blacklist import is_blacklisted
 
 logger = logging.getLogger("ai_waf.detector")
 
@@ -69,6 +70,7 @@ def detect(ctx: RequestContext) -> DetectionResult:
             skip_static = True
             ai_monitor_threshold = 0.5
             ai_block_threshold = 0.85
+            paranoia_level = 1
         config = FallbackConfig()
 
     # 1. Whitelist evaluation
@@ -78,16 +80,17 @@ def detect(ctx: RequestContext) -> DetectionResult:
     except Exception:
         logger.exception("Whitelist evaluation failed - failing open")
 
-    # 2. Blacklist evaluation
+    # 2. Blacklist evaluation (checks in-memory blacklist and config fallback)
     try:
-        if hasattr(config, "blacklist_ips") and config.blacklist_ips and ctx.client_ip in config.blacklist_ips:
+        if is_blacklisted(ctx.client_ip) or (hasattr(config, "blacklist_ips") and config.blacklist_ips and ctx.client_ip in config.blacklist_ips):
             return finalize(Action.BLOCK, Layer.BLACKLIST, AttackType.BLACKLISTED_IP, 1.0, "IP Blacklisted")
     except Exception:
         logger.exception("Blacklist evaluation failed - failing open")
 
     # 3. Rate limiter evaluation
     try:
-        if hasattr(rate_limiter, 'check') and not rate_limiter.check(ctx.client_ip):
+        is_login = getattr(rate_limiter, "_is_login_path", lambda p: False)(ctx.path)
+        if hasattr(rate_limiter, 'check') and not rate_limiter.check(ctx.client_ip, is_login=is_login):
             return finalize(Action.BLOCK, Layer.RATE_LIMIT, AttackType.RATE_LIMIT, 1.0, "Rate limit exceeded")
     except Exception:
         logger.exception("Rate limiter evaluation failed - failing open")
@@ -108,7 +111,8 @@ def detect(ctx: RequestContext) -> DetectionResult:
 
     # 6. Deterministic signature scanning
     try:
-        sig_match = signatures.scan(ctx)
+        paranoia = getattr(config, "paranoia_level", 1)
+        sig_match = signatures.scan(ctx, paranoia_level=paranoia)
         if sig_match:
             return finalize(Action.BLOCK, Layer.SIGNATURE, sig_match.attack_type, 1.0, f"Signature match: {sig_match.rule_id}")
     except Exception:
@@ -116,22 +120,23 @@ def detect(ctx: RequestContext) -> DetectionResult:
 
     # 7. Machine learning inference with LRU Cache
     try:
-        payload_str = f"{ctx.path}|{ctx.query_string}|{getattr(ctx, 'body_fields', '')}"
-        payload_hash = hashlib.sha256(payload_str.encode('utf-8', errors='ignore')).hexdigest()
+        if getattr(config, "enable_ai", True):
+            payload_str = f"{ctx.path_normalized or ctx.path}|{ctx.query_normalized or ctx.query_string}|{getattr(ctx, 'body_fields_normalized', ctx.body_fields)}"
+            payload_hash = hashlib.sha256(payload_str.encode('utf-8', errors='ignore')).hexdigest()
 
-        ai_score = _get_ai_score_lru(payload_hash, ctx)
+            ai_score = _get_ai_score_lru(payload_hash, ctx)
 
-        monitor_thresh = getattr(config, "ai_monitor_threshold", 0.5)
-        block_thresh = getattr(config, "ai_block_threshold", 0.85)
+            monitor_thresh = getattr(config, "ai_monitor_threshold", 0.5)
+            block_thresh = getattr(config, "ai_block_threshold", 0.85)
 
-        if ai_score >= block_thresh:
-            final_action = Action.BLOCK
-        elif ai_score >= monitor_thresh:
-            final_action = Action.MONITOR
-        else:
-            final_action = Action.ALLOW
+            if ai_score >= block_thresh:
+                final_action = Action.BLOCK
+            elif ai_score >= monitor_thresh:
+                final_action = Action.MONITOR
+            else:
+                final_action = Action.ALLOW
 
-        return finalize(final_action, Layer.AI, AttackType.UNKNOWN, ai_score, f"AI Score: {ai_score:.3f}")
+            return finalize(final_action, Layer.AI, AttackType.UNKNOWN, ai_score, f"AI Score: {ai_score:.3f}")
     
     except Exception:
         logger.exception("AI engine inference failed - failing open")

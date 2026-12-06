@@ -132,3 +132,6 @@ def reload(path: Optional[str] = None) -> WAFConfig:
     global _current_path
     target_path = path if path is not None else _current_path
     return load(target_path)
+
+# Alias for cross-module compatibility
+get_config = get

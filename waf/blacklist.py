@@ -41,8 +41,8 @@ def _is_whitelisted(ip: str) -> bool:
     Returns:
         True if the IP is whitelisted and immune to blacklisting, False otherwise.
     """
-    if not ip:
-        return False
+    if not ip or ip in ('127.0.0.1', '::1', 'localhost'):
+        return True
     try:
         from waf.config_manager import get_config
 

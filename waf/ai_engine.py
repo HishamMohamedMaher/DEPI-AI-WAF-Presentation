@@ -14,7 +14,9 @@ from waf.models import RequestContext
 
 logger = logging.getLogger("ai_waf.ai_engine")
 
-MODELS_DIR: Path = Path(__file__).resolve().parent.parent / "models"
+MODELS_DIR: Path = Path(__file__).resolve().parent.parent / "trained_models"
+if not MODELS_DIR.exists():
+    MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 
 _vectorizer: Optional[Any] = None
 _model_lr: Optional[Any] = None
@@ -28,18 +30,31 @@ def verify_checksum(filepath: Path | str, expected_checksum: Optional[str] = Non
         return False
         
     if not expected_checksum:
-        checksum_file = filepath.with_suffix(filepath.suffix + ".sha256")
-        if not checksum_file.exists():
-            logger.warning(f"No checksum file found for {filepath.name}, skipping verification.")
-            return True
-        expected_checksum = checksum_file.read_text().strip()
+        # Check master checksums.sha256 first
+        master_checksum = filepath.parent / "checksums.sha256"
+        if master_checksum.exists():
+            for line in master_checksum.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].endswith(filepath.name):
+                    expected_checksum = parts[0]
+                    break
+
+        if not expected_checksum:
+            checksum_file = filepath.with_suffix(filepath.suffix + ".sha256")
+            if not checksum_file.exists():
+                logger.warning(f"No checksum file found for {filepath.name}, skipping verification.")
+                return True
+            expected_checksum = checksum_file.read_text().strip()
 
     sha256_hash = hashlib.sha256()
     with open(filepath, "rb") as f:
         for byte_block in iter(lambda: f.read(4096), b""):
             sha256_hash.update(byte_block)
             
-    return sha256_hash.hexdigest() == expected_checksum
+    return sha256_hash.hexdigest().lower() == expected_checksum.lower()
 
 def load_models(models_dir: Optional[Path | str] = None) -> bool:
     """Load serialized model artifacts from disk and verify file integrity."""
@@ -54,9 +69,10 @@ def load_models(models_dir: Optional[Path | str] = None) -> bool:
     }
 
     try:
+        loaded_count = 0
         for name, path in models_to_load.items():
             if not path.exists():
-                logger.warning(f"{path.name} not found. AI detection will fallback to default.")
+                logger.warning(f"{path.name} not found in {m_dir}. AI detection will fallback to default.")
                 continue
                 
             if not verify_checksum(path):
@@ -65,9 +81,15 @@ def load_models(models_dir: Optional[Path | str] = None) -> bool:
             with open(path, "rb") as f:
                 model_obj = pickle.load(f)
                 
-            if name == "vectorizer": _vectorizer = model_obj
-            elif name == "lr_model": _model_lr = model_obj
-            elif name == "calibrator": _calibrator = model_obj
+            if name == "vectorizer":
+                _vectorizer = model_obj
+                loaded_count += 1
+            elif name == "lr_model":
+                _model_lr = model_obj
+                loaded_count += 1
+            elif name == "calibrator":
+                _calibrator = model_obj
+                loaded_count += 1
             
         return _vectorizer is not None and _model_lr is not None
     except Exception as e:
@@ -77,7 +99,7 @@ def load_models(models_dir: Optional[Path | str] = None) -> bool:
 def predict(ctx: RequestContext) -> float:
     """Compute malicious probability score for a request context."""
     if not _vectorizer or not _model_lr:
-        return 0.0 # Fail-open if models aren't loaded
+        return 0.0  # Fail-open if models aren't loaded
         
     try:
         text_data = extract_text_for_tfidf(ctx)
@@ -104,7 +126,13 @@ def warmup() -> None:
         query_string="test=1",
         headers={"host": "localhost"},
         body_raw=b"",
-        body_fields={}
+        body_fields={},
+        path_normalized="/warmup",
+        query_normalized="test=1",
+        body_fields_normalized={},
     )
-    predict(dummy_ctx)
+    try:
+        predict(dummy_ctx)
+    except Exception as exc:
+        logger.debug("Warmup pass skipped or completed with: %s", exc)
     logger.info("AI Engine warmup complete.")

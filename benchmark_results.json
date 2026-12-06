@@ -1,0 +1,41 @@
+{
+  "direct_benign": {
+    "requests": 50,
+    "p50_ms": 14.26,
+    "p95_ms": 16.64,
+    "p99_ms": 23.26,
+    "avg_ms": 9.83,
+    "min_ms": 0.79,
+    "max_ms": 23.26,
+    "status_codes": {
+      "200": 50
+    }
+  },
+  "waf_benign": {
+    "requests": 50,
+    "p50_ms": 5.18,
+    "p95_ms": 9.55,
+    "p99_ms": 19.38,
+    "avg_ms": 5.73,
+    "min_ms": 2.72,
+    "max_ms": 19.38,
+    "status_codes": {
+      "200": 50
+    }
+  },
+  "waf_malicious": {
+    "requests": 50,
+    "p50_ms": 0.92,
+    "p95_ms": 1.37,
+    "p99_ms": 19.82,
+    "avg_ms": 1.33,
+    "min_ms": 0.72,
+    "max_ms": 19.82,
+    "status_codes": {
+      "403": 10,
+      "429": 40
+    }
+  },
+  "overhead_p95_ms": -7.09,
+  "kpi_target_met": true
+}
